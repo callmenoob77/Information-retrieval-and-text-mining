@@ -7,12 +7,14 @@ import sys
 
 
 def wildcard_matches(word, pattern):
+    # checks a candidate term against the full pattern, without regex
     if "*" not in pattern:
         return word == pattern
     parts = pattern.split("*")
     if not word.startswith(parts[0]):
         return False
     position = len(parts[0])
+    # middle parts have to appear in order
     for part in parts[1:-1]:
         found = word.find(part, position)
         if found == -1:
@@ -36,12 +38,13 @@ class InvertedIndex:
     """.split())
 
     def __init__(self):
-        self.dictionary = {}
-        self.postings_store = {}
-        self.tweet_text_store = {}
-        self.bigrams = {}
+        self.dictionary = {}        # term -> size and pointer
+        self.postings_store = {}    # pointer -> sorted tweet ids
+        self.tweet_text_store = {}  # tweet id -> text
+        self.bigrams = {}           # bigram -> terms
 
     def _stem_token(self, token):
+        # simple plural rules, e.g. vaccines -> vaccine
         if len(token) <= 4:
             return token
         if token.endswith("ies") and len(token) > 5:
@@ -54,6 +57,7 @@ class InvertedIndex:
 
     def normalize(self, text):
         text = text.replace("[NEWLINE]", " ").replace("[TAB]", " ")
+        # remove urls: skip from http:// or www. to the next whitespace
         cleaned = []
         position = 0
         while position < len(text):
@@ -128,7 +132,7 @@ class InvertedIndex:
                     postings.setdefault(term, []).append(tweet_id)
 
         for pointer, (term, doc_ids) in enumerate(postings.items(), start=1):
-            doc_ids.sort()
+            doc_ids.sort()  # needed for intersect()
             self.postings_store[pointer] = doc_ids
             self.dictionary[term] = {
                 "term": term, "size": len(doc_ids), "pointer": pointer
@@ -139,12 +143,14 @@ class InvertedIndex:
         self.bigrams.clear()
         for term in self.dictionary:
             # $ marks word boundaries; bigram postings contain terms, not tweet IDs.
+            # zeit -> $z ze ei it t$
             marked = "$" + term + "$"
             for position in range(len(marked) - 1):
                 gram = marked[position:position + 2]
                 self.bigrams.setdefault(gram, set()).add(term)
 
     def expand(self, pattern):
+        # query operand -> list of matching dictionary terms
         pattern = pattern.lower()
         if "*" not in pattern:
             terms = self.normalize(pattern)
@@ -159,12 +165,14 @@ class InvertedIndex:
         for part in ("$" + pattern + "$").split("*"):
             for position in range(len(part) - 1):
                 grams.add(part[position:position + 2])
+        # start with the smallest set
         lists = sorted((self.bigrams.get(g, set()) for g in grams), key=len)
         if lists:
             candidates = lists[0].copy()
             for terms in lists[1:]:
                 candidates.intersection_update(terms)
         else:
+            # no bigrams (e.g. *a*), so check every term
             candidates = set(self.dictionary)
         # Bigram membership does not guarantee the order required by the pattern.
         return sorted(term for term in candidates if wildcard_matches(term, pattern))
@@ -179,6 +187,7 @@ class InvertedIndex:
 
     @staticmethod
     def intersect(first, second):
+        # merge intersection of two sorted lists, as in assignment 1
         result = []
         left, right = iter(first), iter(second)
         doc_left, doc_right = next(left, None), next(right, None)
@@ -207,6 +216,7 @@ if __name__ == "__main__":
     index.index(sys.argv[1])
     print(f"Indexed tweets: {len(index.tweet_text_store)}")
     print(f"Vocabulary terms: {len(index.dictionary)}")
+    # wildcard on the left, right, in the middle, on both sides
     queries = [
         ("*stoff", "malaria"),
         ("impf*", "malaria"),
